@@ -14,6 +14,8 @@ import { useAuth } from "@/lib/firebase/auth-context"
 import { getMembersService } from "@/lib/firebase/services/members-service"
 import { useRouter } from "next/navigation"
 import { BulkUploadDialog } from "@/components/admin/bulk-upload-dialog"
+import type { PaginationState } from "@tanstack/react-table"
+import type { QueryDocumentSnapshot } from "firebase/firestore"
 
 export default function MembersPage() {
   const { toast } = useToast()
@@ -28,19 +30,60 @@ export default function MembersPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [selectedMember, setSelectedMember] = useState<Member | null>(null)
   const [isBulkUploadDialogOpen, setIsBulkUploadDialogOpen] = useState(false)
+  const [isIndexing, setIsIndexing] = useState(true)
 
-  // Use a ref to prevent multiple fetch attempts
-  const fetchAttemptedRef = useRef(false)
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: 10,
+  })
+  const [totalCount, setTotalCount] = useState(0)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("")
+  const [cursors, setCursors] = useState<(QueryDocumentSnapshot | null)[]>([null])
+  const [memberIndex, setMemberIndex] = useState<{ id: string; name: string }[]>([])
+  const [searchMemberIds, setSearchMemberIds] = useState<string[]>([])
+
+  // Load member index for smart search
+  useEffect(() => {
+    if (!user) return
+    async function loadIndex() {
+      try {
+        setIsIndexing(true)
+        const membersService = getMembersService()
+        const names = await membersService.getAllMemberNames()
+        setMemberIndex(names)
+        console.log(`Smart Indexing complete: ${names.length} members indexed.`)
+      } catch (error) {
+        console.error("Error loading member index:", error)
+      } finally {
+        setIsIndexing(false)
+      }
+    }
+    loadIndex()
+  }, [user])
+
+  const handleSearch = (value: string) => {
+    setSearchQuery(value)
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }))
+    setCursors([null])
+
+    if (value.trim()) {
+      const words = value.toUpperCase().trim().split(/\s+/).filter((w) => w.length > 0)
+      const matchingIds = memberIndex
+        .filter((m) => {
+          const name = m.name.toUpperCase()
+          return words.every((word) => name.includes(word))
+        })
+        .map((m) => m.id)
+      setSearchMemberIds(matchingIds)
+    } else {
+      setSearchMemberIds([])
+    }
+  }
 
   // Fetch members
   useEffect(() => {
-    // Skip if we've already attempted to fetch or if there's no user
-    if (fetchAttemptedRef.current || !user) {
-      return
-    }
-
-    fetchAttemptedRef.current = true
-    console.log("Fetching members from Firebase")
+    if (!user) return
 
     async function fetchMembers() {
       try {
@@ -48,10 +91,45 @@ export default function MembersPage() {
         setFetchError(null)
 
         const membersService = getMembersService()
-        const fetchedMembers = await membersService.getMembers()
-        console.log("Successfully fetched members:", fetchedMembers.length)
+        
+        // If we have search IDs, we fetch specifically those
+        if (searchQuery.trim()) {
+          const response = await membersService.getMembers(
+            pagination.pageSize,
+            null,
+            "",
+            "name",
+            searchMemberIds
+          )
+          setMembers(response.members)
+          setTotalCount(response.totalCount)
+          setIsLoading(false)
+          return
+        }
 
-        setMembers(fetchedMembers)
+        const currentCursor = cursors[pagination.pageIndex]
+
+        const response = await membersService.getMembers(
+          pagination.pageSize,
+          currentCursor,
+          "",
+          "name"
+        )
+
+        console.log(`Fetched ${response.members.length} members. Total count: ${response.totalCount}`)
+
+        setMembers(response.members)
+        setTotalCount(response.totalCount)
+
+        // Update cursors for the next page if needed
+        if (response.lastVisible && cursors.length <= pagination.pageIndex + 1) {
+          setCursors((prev) => {
+            const newCursors = [...prev]
+            newCursors[pagination.pageIndex + 1] = response.lastVisible
+            return newCursors
+          })
+        }
+
         setFetchError(null)
       } catch (error) {
         console.error("Error fetching members:", error)
@@ -62,7 +140,7 @@ export default function MembersPage() {
     }
 
     fetchMembers()
-  }, [user]) // Only depend on user
+  }, [user, pagination.pageIndex, pagination.pageSize, searchQuery, searchMemberIds])
 
   // Set up event listeners for member actions
   useEffect(() => {
@@ -165,10 +243,10 @@ export default function MembersPage() {
   }
 
   const handleRetryFetch = () => {
-    fetchAttemptedRef.current = false
     setIsLoading(true)
     setFetchError(null)
-    setMembers([])
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }))
+    setCursors([null])
   }
 
   return (
@@ -178,23 +256,31 @@ export default function MembersPage() {
           <h1 className="text-3xl font-bold tracking-tight">Members</h1>
           <p className="text-muted-foreground">Manage community members</p>
         </div>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <Button
-            variant="outline"
-            onClick={() => router.push("/admin/members/verification")}
-            className="flex items-center gap-2"
-          >
-            <ShieldCheck className="h-4 w-4" />
-            <span>Verification</span>
-          </Button>
-          <Button onClick={() => setIsAddDialogOpen(true)} className="flex items-center gap-2">
-            <PlusCircle className="h-4 w-4" />
-            <span>Add Member</span>
-          </Button>
-          <Button variant="outline" onClick={() => setIsBulkUploadDialogOpen(true)} className="flex items-center gap-2">
-            <Upload className="h-4 w-4" />
-            <span>Bulk Upload</span>
-          </Button>
+        <div className="flex flex-col sm:flex-row items-center gap-4">
+          {isIndexing && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground animate-pulse">
+              <div className="h-2 w-2 rounded-full bg-primary"></div>
+              <span>Indexing members...</span>
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Button
+              variant="outline"
+              onClick={() => router.push("/admin/members/verification")}
+              className="flex items-center gap-2"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span>Verification</span>
+            </Button>
+            <Button onClick={() => setIsAddDialogOpen(true)} className="flex items-center gap-2">
+              <PlusCircle className="h-4 w-4" />
+              <span>Add Member</span>
+            </Button>
+            <Button variant="outline" onClick={() => setIsBulkUploadDialogOpen(true)} className="flex items-center gap-2">
+              <Upload className="h-4 w-4" />
+              <span>Bulk Upload</span>
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -233,7 +319,22 @@ export default function MembersPage() {
         </div>
       ) : (
         <MemberActionsProvider onEdit={handleUpdateMember} onDelete={handleDeleteMember}>
-          <DataTable columns={memberColumns} data={members} searchField="name" />
+          <DataTable
+            columns={memberColumns}
+            data={
+              members.length === totalCount && searchQuery
+                ? members.filter((m) => m.name.toUpperCase().includes(searchQuery.toUpperCase()))
+                : members
+            }
+            searchField="name"
+            manualPagination={true}
+            pageCount={Math.ceil(totalCount / pagination.pageSize)}
+            pagination={pagination}
+            onPaginationChange={setPagination}
+            onSearchChange={handleSearch}
+            searchValue={searchQuery}
+            isLoading={isLoading}
+          />
         </MemberActionsProvider>
       )}
 

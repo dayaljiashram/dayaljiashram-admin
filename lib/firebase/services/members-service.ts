@@ -11,6 +11,11 @@ import {
   query,
   orderBy,
   limit,
+  where,
+  getCountFromServer,
+  startAfter,
+  QueryDocumentSnapshot,
+  documentId,
 } from "firebase/firestore"
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage"
 import type { Member } from "@/components/admin/columns/member-columns"
@@ -60,9 +65,22 @@ function getMimeTypeFromFileName(fileName: string): string {
   return mimeTypes[extension] || "application/octet-stream"
 }
 
+export interface GetMembersResponse {
+  members: Member[]
+  lastVisible: QueryDocumentSnapshot | null
+  totalCount: number
+}
+
 // Interface for the members service
 interface MembersService {
-  getMembers: () => Promise<Member[]>
+  getMembers: (
+    pageSize?: number,
+    lastVisible?: QueryDocumentSnapshot | null,
+    searchQuery?: string,
+    searchField?: string,
+    memberIds?: string[],
+  ) => Promise<GetMembersResponse>
+  getAllMemberNames: () => Promise<{ id: string; name: string }[]>
   getMember: (id: string) => Promise<Member | null>
   addMember: (member: Partial<Member>) => Promise<Member>
   updateMember: (id: string, member: Partial<Member>) => Promise<Member>
@@ -74,9 +92,20 @@ interface MembersService {
 
 // Firebase implementation of the members service
 class FirebaseMembersService implements MembersService {
-  async getMembers(): Promise<Member[]> {
+  async getMembers(
+    pageSize: number = 10,
+    lastVisible: QueryDocumentSnapshot | null = null,
+    searchQuery: string = "",
+    searchField: string = "name",
+    memberIds: string[] = [],
+  ): Promise<GetMembersResponse> {
     try {
-      console.log("FirebaseMembersService: Getting members from Firestore")
+      console.log("FirebaseMembersService: Getting members from Firestore", {
+        pageSize,
+        searchQuery,
+        searchField,
+        memberIdsCount: memberIds.length,
+      })
 
       // Check if Firestore is available
       if (!db) {
@@ -85,14 +114,50 @@ class FirebaseMembersService implements MembersService {
       }
 
       const membersRef = collection(db, "members")
-      const q = query(membersRef, orderBy("joinDate", "desc"), limit(100))
+      let q = query(membersRef)
+
+      // Add ID filter if provided (for search results)
+      if (memberIds && memberIds.length > 0) {
+        // Firestore limit: 'in' query can only take 30 items
+        // We take the items for the current page
+        const idsToFetch = memberIds.slice(0, 30)
+        
+        q = query(q, where(documentId(), "in", idsToFetch))
+      } else if (searchQuery) {
+        const queryToSearch = searchField === "name" ? searchQuery.toUpperCase() : searchQuery
+
+        // Simple prefix search: >= query and <= query + \uf8ff
+        q = query(q, where(searchField, ">=", queryToSearch), where(searchField, "<=", queryToSearch + "\uf8ff"))
+      }
+
+      // Add sorting
+      if (memberIds.length === 0) {
+        q = query(q, orderBy(searchQuery ? searchField : "joinDate", searchQuery ? "asc" : "desc"))
+      }
+
+      // Get total count
+      let totalCount = 0
+      if (memberIds.length > 0) {
+        totalCount = memberIds.length
+      } else {
+        const countSnapshot = await getCountFromServer(q)
+        totalCount = countSnapshot.data().count
+      }
+
+      // Add pagination
+      if (memberIds.length === 0) {
+        if (lastVisible) {
+          q = query(q, startAfter(lastVisible))
+        }
+        q = query(q, limit(pageSize))
+      }
 
       console.log("FirebaseMembersService: Executing Firestore query")
       const snapshot = await getDocs(q)
 
-      console.log(`FirebaseMembersService: Got ${snapshot.docs.length} members`)
+      console.log(`FirebaseMembersService: Got ${snapshot.docs.length} members out of ${totalCount}`)
 
-      return snapshot.docs.map((doc) => {
+      const members = snapshot.docs.map((doc) => {
         const data = doc.data()
         return {
           id: doc.id,
@@ -102,8 +167,31 @@ class FirebaseMembersService implements MembersService {
           lastUpdated: data.lastUpdated?.toDate()?.toISOString() || null,
         } as Member
       })
+
+      return {
+        members,
+        lastVisible: snapshot.docs[snapshot.docs.length - 1] || null,
+        totalCount,
+      }
     } catch (error) {
       console.error("FirebaseMembersService: Error getting members:", error)
+      throw error
+    }
+  }
+
+  async getAllMemberNames(): Promise<{ id: string; name: string }[]> {
+    try {
+      if (!db) throw new Error("Firestore is not initialized")
+      const membersRef = collection(db, "members")
+      // We still have to fetch the whole doc, but we can try to minimize data
+      // (Firestore client SDK doesn't support selecting fields)
+      const snapshot = await getDocs(membersRef)
+      return snapshot.docs.map((doc) => ({
+        id: doc.id,
+        name: doc.data().name || "",
+      }))
+    } catch (error) {
+      console.error("FirebaseMembersService: Error getting all member names:", error)
       throw error
     }
   }
@@ -386,5 +474,6 @@ export function getMembersService(): MembersService {
 
 export async function getMembersData(): Promise<Member[]> {
   const membersService = getMembersService()
-  return await membersService.getMembers()
+  const response = await membersService.getMembers()
+  return response.members
 }

@@ -16,6 +16,7 @@ import {
   BedDouble,
   Sparkles,
   ChevronDown,
+  FileIcon
 } from "lucide-react"
 import { usePathname, useRouter } from "next/navigation"
 import Link from "next/link"
@@ -77,6 +78,11 @@ const regularMenuItems = [
     icon: ImageIcon,
   },
   {
+    title: "Forms",
+    href: "/admin/forms",
+    icon: FileIcon,
+  },
+  {
     title: "Committee",
     href: "/admin/committee",
     icon: Users2,
@@ -129,7 +135,7 @@ export function AdminSidebar() {
   const { logout } = useAuth();
   const { confirmAction } = useActions();
   const { toast } = useToast();
-    const router = useRouter()
+  const router = useRouter()
 
   // Add this helper function
   const isActive = (path: string) => {
@@ -145,11 +151,11 @@ export function AdminSidebar() {
       confirmText: "Logout",
       action: async () => {
         await logout()
-      toast({
-        title: "Logout successful",
-        description: "You have been logged out successfully.",
-      })
-      router.push("/login")
+        toast({
+          title: "Logout successful",
+          description: "You have been logged out successfully.",
+        })
+        router.push("/login")
       },
     })
   }

@@ -2,14 +2,19 @@
     "hosting": {
         "public": "out",
         "site": "admin-dayaljiashram",
+        "cleanUrls": true,
+        "trailingSlash": false,
+        "redirects": [
+            {
+                "source": "/",
+                "destination": "/admin",
+                "type": 302
+            }
+        ],
         "ignore": [
             "firebase.json",
             "**/.*",
             "**/node_modules/**"
-        ],
-        "rewrites": [{
-            "source": "**",
-            "destination": "/index.html"
-        }]
+        ]
     }
 }

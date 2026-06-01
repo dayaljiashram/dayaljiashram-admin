@@ -1,21 +1,12 @@
 "use client"
 
 import { useState } from "react"
-import {
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  getPaginationRowModel,
-  useReactTable,
-  type SortingState,
-  getSortedRowModel,
-  type ColumnFiltersState,
-  getFilteredRowModel,
-} from "@tanstack/react-table"
+import { type ColumnDef, flexRender, getCoreRowModel, getPaginationRowModel, useReactTable, type SortingState, getSortedRowModel, type ColumnFiltersState, getFilteredRowModel, type PaginationState, type OnChangeFn } from "@tanstack/react-table"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Search } from "lucide-react"
 
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[]
@@ -24,6 +15,12 @@ interface DataTableProps<TData, TValue> {
   searchField?: string
   filterField?: string
   filterOptions?: { label: string; value: string }[]
+  manualPagination?: boolean
+  pageCount?: number
+  pagination?: PaginationState
+  onPaginationChange?: OnChangeFn<PaginationState>
+  onSearchChange?: (value: string) => void
+  searchValue?: string
 }
 
 export function DataTable<TData, TValue>({
@@ -33,7 +30,14 @@ export function DataTable<TData, TValue>({
   searchField,
   filterField,
   filterOptions,
+  manualPagination = false,
+  pageCount,
+  pagination,
+  onPaginationChange,
+  onSearchChange,
+  searchValue = "",
 }: DataTableProps<TData, TValue>) {
+  const [localSearchValue, setLocalSearchValue] = useState(searchValue)
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [rowSelection, setRowSelection] = useState({})
@@ -41,17 +45,21 @@ export function DataTable<TData, TValue>({
   const table = useReactTable({
     data,
     columns,
+    pageCount: pageCount,
     getCoreRowModel: getCoreRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
+    getPaginationRowModel: manualPagination ? undefined : getPaginationRowModel(),
     onSortingChange: setSorting,
     getSortedRowModel: getSortedRowModel(),
     onColumnFiltersChange: setColumnFilters,
     getFilteredRowModel: getFilteredRowModel(),
     onRowSelectionChange: setRowSelection,
+    onPaginationChange: onPaginationChange,
+    manualPagination: manualPagination,
     state: {
       sorting,
       columnFilters,
       rowSelection,
+      pagination: manualPagination ? pagination : undefined,
     },
   })
 
@@ -61,12 +69,36 @@ export function DataTable<TData, TValue>({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             {searchField && (
-              <Input
-                placeholder={`Search ${searchField}...`}
-                value={(table.getColumn(searchField)?.getFilterValue() as string) ?? ""}
-                onChange={(event) => table.getColumn(searchField)?.setFilterValue(event.target.value)}
-                className="max-w-sm"
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  placeholder={`Search ${searchField}...`}
+                  value={manualPagination ? localSearchValue : (table.getColumn(searchField)?.getFilterValue() as string) ?? ""}
+                  onChange={(event) => {
+                    if (manualPagination) {
+                      setLocalSearchValue(event.target.value)
+                    } else {
+                      table.getColumn(searchField)?.setFilterValue(event.target.value)
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && manualPagination && onSearchChange) {
+                      onSearchChange(localSearchValue)
+                    }
+                  }}
+                  className="max-w-sm"
+                />
+                {manualPagination && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="flex items-center gap-2"
+                    onClick={() => onSearchChange?.(localSearchValue)}
+                  >
+                    <Search className="h-4 w-4" />
+                    <span>Search</span>
+                  </Button>
+                )}
+              </div>
             )}
             {filterField && filterOptions && (
               <Select

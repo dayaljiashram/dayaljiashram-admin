@@ -5,6 +5,9 @@
     "scripts": {
         "dev": "next dev",
         "build": "next build",
+        "export": "next build",
+        "predeploy": "npm run build",
+        "deploy": "npx firebase deploy --only hosting",
         "start": "next start",
         "lint": "next lint"
     },
@@ -66,6 +69,7 @@
         "@types/node": "^22",
         "@types/react": "^19",
         "@types/react-dom": "^19",
+        "firebase-tools": "latest",
         "postcss": "^8",
         "tailwindcss": "^3.4.17",
         "typescript": "^5"
